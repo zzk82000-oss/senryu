@@ -131,6 +131,11 @@
   .login p{color:var(--ink-soft);font-size:14px;margin:8px 0 18px;}
   .foot{margin-top:48px;font-size:12px;color:var(--ink-soft);display:flex;gap:18px;flex-wrap:wrap;align-items:center;}
   .foot a{cursor:pointer;text-decoration:underline;}
+  .wait-intro{margin-top:18px;}
+  .waitform{display:flex;gap:6px;margin-top:10px;align-items:center;}
+  .waitform input{flex:1;min-width:0;border:.5px solid var(--paper-edge);background:var(--field);color:var(--ink);border-radius:20px;padding:7px 14px;font-size:15px;font-family:inherit;-webkit-user-select:text;user-select:text;}
+  .waitform input:focus{outline:2px solid var(--indigo);outline-offset:1px;}
+  .waitform .btn{padding:7px 14px;font-size:13px;white-space:nowrap;}
   .words-intro{margin-top:18px;}
   .wadd{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
   .wadd input,.wcard input{border:.5px solid var(--paper-edge);background:var(--field);color:var(--ink);border-radius:20px;padding:9px 16px;font-size:16px;font-family:inherit;min-width:0;}
@@ -151,7 +156,7 @@
   @media (max-width:560px){
     body{padding:20px 14px 80px;}
     h1{font-size:24px;}
-    .grid,.wgrid{grid-template-columns:1fr;}
+    .grid,.wgrid{grid-template-columns:minmax(0,1fr);}   /* 中身(入力欄など)に押し広げられて、はみ出さないように */
     .searchbox{flex:1;}
     .barlabel{width:78px;}
   }
@@ -174,6 +179,7 @@
       <div class="pillrow" id="viewToggle">
         <span class="pill active" data-view="write">書く</span>
         <span class="pill" data-view="stock">ストック</span>
+        <span class="pill" data-view="wait">結果待ち</span>
         <span class="pill" data-view="words">単語</span>
         <span class="pill" data-view="stats">傾向</span>
         <span class="pill" data-view="renso">連想</span>
@@ -270,6 +276,7 @@
   <div id="settingsArea" style="display:none;"></div>
   <div id="rensoArea" style="display:none;"></div>
   <div id="wordsArea" style="display:none;"></div>
+  <div id="waitArea" style="display:none;"></div>
   <div class="foot">
     <a id="exportLink">バックアップを保存</a>
     <a id="importLink">バックアップを読み込む</a>
@@ -544,6 +551,7 @@ function stopSync(){
   if(unsubW){ unsubW(); unsubW = null; }
   wcol = null; wchunks = {}; words = []; wready = false; wloaded = false; wfatal = false; wEditingId = null; wordsBuilt = false; wSearch = '';
   document.getElementById('wordsArea').innerHTML = '';
+  waitBuilt = false; document.getElementById('waitArea').innerHTML = '';
   resetNouns();
   document.getElementById('gridArea').innerHTML = '<div class="loading">読み込み中…</div>';
 }
@@ -616,6 +624,49 @@ function allTags(){
     if(ia===-1) return 1; if(ib===-1) return -1; return ia-ib;
   });
 }
+/* ---------- 結果待ち ----------
+   結果待ち = 投稿済み かつ 「選あり」 かつ 結果の欄が空(入選ではない)。新しい項目は持たない。
+   結果の欄に文字を入れて保存すると、入選として数えられ、ここから消える。落選は結果の欄が空のままなので、ここに残る */
+function isWaiting(e){ return e.status==='posted' && e.selection==='yes' && !isWin(e); }
+let waitBuilt = false;
+function waitMsg(t){ const m=document.getElementById('waitMsg'); if(m) m.textContent=t||''; }
+function saveWaitResult(id, text){
+  const t=(text||'').trim();
+  if(!t){ waitMsg('結果を入力してください(入選・佳作など)'); return; }
+  if(!ready){ waitMsg('読み込み中です。少し待ってからお試しください'); return; }
+  const cid=findChunk(id); if(!cid) return;
+  const e=chunks[cid].find(x=>x.id===id); if(!e) return;
+  e.selectionResult=t;
+  rebuild(); persist([cid]); waitMsg('「'+t+'」で記録しました。入選として数えます'); render();
+}
+function renderWait(){
+  const area=document.getElementById('waitArea');
+  if(!waitBuilt){
+    area.innerHTML='<p class="stat-note wait-intro">投稿済みで「選あり」にして、結果の欄が空の句です。結果を入れて保存すると、入選として記録され、ここから消えます。落選した句は、結果の欄が空のままなので、ここに残ります。</p>'+
+      '<div class="countrow"><p class="count" id="waitCount"></p></div><div class="quickmsg" id="waitMsg" role="status"></div><div id="waitList"></div>';
+    waitBuilt=true;
+  }
+  const list=document.getElementById('waitList'), count=document.getElementById('waitCount');
+  list.innerHTML='';
+  const arr=entries.filter(isWaiting).sort((a,b)=>(a.date||'').localeCompare(b.date||'') || (a.ts||0)-(b.ts||0));
+  count.textContent=arr.length+'句(投稿日が古い順)';
+  if(!arr.length){ list.innerHTML='<div class="empty"><p>結果待ちの句は、ありません。</p></div>'; return; }
+  const g=document.createElement('div'); g.className='grid';
+  arr.forEach(e=>{
+    const card=cardEl(e);
+    const f=document.createElement('div'); f.className='waitform';
+    const inp=document.createElement('input'); inp.type='text'; inp.maxLength=60; inp.placeholder='結果(入選・佳作など)'; inp.setAttribute('aria-label','結果');
+    const save=document.createElement('button'); save.type='button'; save.className='btn primary'; save.textContent='保存';
+    const more=document.createElement('button'); more.type='button'; more.className='btn'; more.textContent='詳しく';
+    save.onclick=()=>saveWaitResult(e.id, inp.value);
+    more.onclick=()=>openComposer(e.id);
+    inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter' && !ev.isComposing){ ev.preventDefault(); saveWaitResult(e.id, inp.value); } });
+    f.addEventListener('click',ev=>ev.stopPropagation());
+    f.appendChild(inp); f.appendChild(save); f.appendChild(more); card.appendChild(f);
+    g.appendChild(card);
+  });
+  list.appendChild(g);
+}
 function updateViewVisibility(){
   const show = (id,on)=>{ document.getElementById(id).style.display = on ? '' : 'none'; };
   const w = viewMode==='write', st = viewMode==='stock', sx = viewMode==='stats';
@@ -623,7 +674,9 @@ function updateViewVisibility(){
   show('statusFilters',st); show('tagFilters',st); show('searchInput',st); show('openComposerBtn',st); show('countRow',st);
   show('gridArea',w||st); show('statsArea',sx);
   show('dailyWord',w && dailyReady()); show('nounBar',st && !!filterNoun); show('settingsArea',viewMode==='settings');
-  show('rensoArea',viewMode==='renso'); show('wordsArea',viewMode==='words');
+  show('rensoArea',viewMode==='renso'); show('wordsArea',viewMode==='words'); show('waitArea',viewMode==='wait');
+  const wp=document.querySelector('#viewToggle .pill[data-view="wait"]'), wn=entries.filter(isWaiting).length;
+  if(wp) wp.textContent='結果待ち'+(wn?' '+wn:'');   // 件数の印
   if(viewMode!=='renso' && window.Renso) window.Renso.hide();
   document.querySelectorAll('#viewToggle .pill').forEach(p=>p.classList.toggle('active', p.dataset.view===viewMode));
 }
@@ -679,7 +732,7 @@ function attachLongPress(card,text){
     clear(); fired=false;
     touched = ev.pointerType==='touch';
     if(!touched) return;                       // マウス・ペンは対象外
-    if(ev.target.closest('.promote')) return;  // 「完成 → ストックへ」ボタンは対象外
+    if(ev.target.closest('.promote,.waitform')) return;  // 「完成 → ストックへ」ボタンと、結果の入力欄は対象外
     sx=ev.clientX; sy=ev.clientY;
     timer=setTimeout(()=>{ timer=null; fired=true; copyPoem(text); },500);
   });
@@ -735,6 +788,7 @@ function render(){
   if(fatal) return;
   if(!loaded) return;
   if(viewMode==='stats'){ renderStats(); return; }
+  if(viewMode==='wait'){ renderWait(); return; }
   const area=document.getElementById('gridArea');
   const byNew=(a,b)=>(b.date||'').localeCompare(a.date||'') || (b.ts||0)-(a.ts||0);
   area.innerHTML='';
