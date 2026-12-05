@@ -135,7 +135,9 @@
   .waitform{display:flex;gap:6px;margin-top:10px;align-items:center;}
   .waitform input{flex:1;min-width:0;border:.5px solid var(--paper-edge);background:var(--field);color:var(--ink);border-radius:20px;padding:7px 14px;font-size:15px;font-family:inherit;-webkit-user-select:text;user-select:text;}
   .waitform input:focus{outline:2px solid var(--indigo);outline-offset:1px;}
-  .waitform .btn{padding:7px 14px;font-size:13px;white-space:nowrap;}
+  .waitform .btn{padding:7px 12px;font-size:13px;white-space:nowrap;}
+  .waitoutrow{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:.5px solid var(--line);font-size:13px;}
+  .waitouttext{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-soft);}
   .words-intro{margin-top:18px;}
   .wadd{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
   .wadd input,.wcard input{border:.5px solid var(--paper-edge);background:var(--field);color:var(--ink);border-radius:20px;padding:9px 16px;font-size:16px;font-family:inherit;min-width:0;}
@@ -229,7 +231,8 @@
         <span class="pill" data-sel="no">選なし</span>
       </div>
       <div id="resultWrap" style="display:none;margin-top:10px;">
-        <input type="text" id="resultInput" placeholder="選考結果(入選・佳作など。落選や結果待ちは空欄のまま)">
+        <input type="text" id="resultInput" placeholder="選考結果(入選・佳作など。結果待ちは空欄のまま)">
+        <div class="pillrow" style="margin-top:8px;"><span class="pill" id="outPill" title="選外だった句は、結果待ちの一覧から外れます">選外だった</span></div>
       </div>
     </div>
     <div class="row2">
@@ -321,7 +324,7 @@ let editingId = null, composerStatus = 'wip', composerFromQuick = false;
 let filterNoun = null;
 const NO_TAG = '__none__';
 let filterSelUnset = false;
-let composerSel = null;
+let composerSel = null, composerOut = false;
 
 const TAG_COLORS = {
   '笑':{bg:'#F3E3D6',fg:'#B5642F'}, '冷':{bg:'#DEE9EF',fg:'#3E6C8A'}, '温':{bg:'#F2E7CE',fg:'#8F6F1F'},
@@ -586,6 +589,7 @@ async function importBackup(file){
       const item = {id:e.id, poem:e.poem, status:e.status||'draft', date:e.date||'', genre:e.genre||'川柳', tags:e.tags||[], note:e.note||'', ts:e.ts||0};
       if(e.selection==='yes' || e.selection==='no') item.selection = e.selection;
       if(typeof e.selectionResult==='string' && e.selectionResult) item.selectionResult = e.selectionResult;
+      if(e.resultOut===true && item.selection==='yes' && !item.selectionResult) item.resultOut = true;
       chunks[cid].push(item);
       touched.push(cid); added++;
     });
@@ -627,9 +631,24 @@ function allTags(){
 /* ---------- 結果待ち ----------
    結果待ち = 投稿済み かつ 「選あり」 かつ 結果の欄が空(入選ではない)。新しい項目は持たない。
    結果の欄に文字を入れて保存すると、入選として数えられ、ここから消える。落選は結果の欄が空のままなので、ここに残る */
-function isWaiting(e){ return e.status==='posted' && e.selection==='yes' && !isWin(e); }
+function isWaiting(e){ return e.status==='posted' && e.selection==='yes' && !isWin(e) && !e.resultOut; }
+function isOut(e){ return e.status==='posted' && e.selection==='yes' && !isWin(e) && !!e.resultOut; }
 let waitBuilt = false;
-function waitMsg(t){ const m=document.getElementById('waitMsg'); if(m) m.textContent=t||''; }
+let waitOutOpen = false;
+function waitMsg(t, undoId){
+  const m=document.getElementById('waitMsg'); if(!m) return; m.textContent=t||'';
+  if(undoId){ const b=document.createElement('button'); b.type='button'; b.className='wbtn'; b.textContent='元に戻す'; b.style.marginLeft='8px'; b.onclick=()=>setOut(undoId,false); m.appendChild(b); }
+}
+// 選外の印を付ける/外す。結果の欄は触らない
+function setOut(id, on){
+  if(!ready){ waitMsg('読み込み中です。少し待ってからお試しください'); return; }
+  const cid=findChunk(id); if(!cid) return;
+  const e=chunks[cid].find(x=>x.id===id); if(!e) return;
+  if(on) e.resultOut=true; else delete e.resultOut;
+  rebuild(); persist([cid]);
+  waitMsg(on ? '「'+e.poem.slice(0,12)+(e.poem.length>12?'…':'')+'」を選外として記録しました。' : '結果待ちに戻しました。', on ? id : null);
+  render();
+}
 function saveWaitResult(id, text){
   const t=(text||'').trim();
   if(!t){ waitMsg('結果を入力してください(入選・佳作など)'); return; }
@@ -642,14 +661,15 @@ function saveWaitResult(id, text){
 function renderWait(){
   const area=document.getElementById('waitArea');
   if(!waitBuilt){
-    area.innerHTML='<p class="stat-note wait-intro">投稿済みで「選あり」にして、結果の欄が空の句です。結果を入れて保存すると、入選として記録され、ここから消えます。落選した句は、結果の欄が空のままなので、ここに残ります。</p>'+
-      '<div class="countrow"><p class="count" id="waitCount"></p></div><div class="quickmsg" id="waitMsg" role="status"></div><div id="waitList"></div>';
+    area.innerHTML='<p class="stat-note wait-intro">投稿済みで「選あり」にして、結果の欄が空の句です。結果を入れて保存すると、入選として記録され、ここから消えます。落選した句は、「選外」ボタンで、ここから外せます。</p>'+
+      '<div class="countrow"><p class="count" id="waitCount"></p></div><div class="quickmsg" id="waitMsg" role="status"></div><div id="waitList"></div><div id="waitOutBox"></div>';
     waitBuilt=true;
   }
   const list=document.getElementById('waitList'), count=document.getElementById('waitCount');
   list.innerHTML='';
   const arr=entries.filter(isWaiting).sort((a,b)=>(a.date||'').localeCompare(b.date||'') || (a.ts||0)-(b.ts||0));
   count.textContent=arr.length+'句(投稿日が古い順)';
+  renderWaitOut();
   if(!arr.length){ list.innerHTML='<div class="empty"><p>結果待ちの句は、ありません。</p></div>'; return; }
   const g=document.createElement('div'); g.className='grid';
   arr.forEach(e=>{
@@ -657,15 +677,33 @@ function renderWait(){
     const f=document.createElement('div'); f.className='waitform';
     const inp=document.createElement('input'); inp.type='text'; inp.maxLength=60; inp.placeholder='結果(入選・佳作など)'; inp.setAttribute('aria-label','結果');
     const save=document.createElement('button'); save.type='button'; save.className='btn primary'; save.textContent='保存';
+    const out=document.createElement('button'); out.type='button'; out.className='btn'; out.textContent='選外'; out.title='選外だった句は、結果待ちから外れます';
     const more=document.createElement('button'); more.type='button'; more.className='btn'; more.textContent='詳しく';
     save.onclick=()=>saveWaitResult(e.id, inp.value);
+    out.onclick=()=>setOut(e.id, true);
     more.onclick=()=>openComposer(e.id);
     inp.addEventListener('keydown',ev=>{ if(ev.key==='Enter' && !ev.isComposing){ ev.preventDefault(); saveWaitResult(e.id, inp.value); } });
     f.addEventListener('click',ev=>ev.stopPropagation());
-    f.appendChild(inp); f.appendChild(save); f.appendChild(more); card.appendChild(f);
+    f.appendChild(inp); f.appendChild(save); f.appendChild(out); f.appendChild(more); card.appendChild(f);
     g.appendChild(card);
   });
   list.appendChild(g);
+}
+// 選外にした句の一覧(閉じてある)。間違えて押したときに、ここから戻せる
+function renderWaitOut(){
+  const box=document.getElementById('waitOutBox'); if(!box) return; box.innerHTML='';
+  const outs=entries.filter(isOut).sort((a,b)=>(b.date||'').localeCompare(a.date||'') || (b.ts||0)-(a.ts||0));
+  if(!outs.length) return;
+  const d=document.createElement('details'); d.className='stat-section'; d.open=waitOutOpen;
+  d.addEventListener('toggle',()=>{ waitOutOpen=d.open; });
+  const sm=document.createElement('summary'); sm.textContent='選外にした句('+outs.length+')'; d.appendChild(sm);
+  outs.forEach(e=>{
+    const row=document.createElement('div'); row.className='waitoutrow';
+    const t=document.createElement('span'); t.className='waitouttext'; t.textContent=e.poem+'('+fmtDate(e.date)+')';
+    const b=document.createElement('button'); b.type='button'; b.className='wbtn'; b.textContent='戻す'; b.onclick=()=>setOut(e.id,false);
+    row.appendChild(t); row.appendChild(b); d.appendChild(row);
+  });
+  box.appendChild(d);
 }
 function updateViewVisibility(){
   const show = (id,on)=>{ document.getElementById(id).style.display = on ? '' : 'none'; };
@@ -768,7 +806,11 @@ function cardEl(e){
     const b=document.createElement('button'); b.className='promote'; b.textContent='完成 → ストックへ';
     b.onclick=(ev)=>{ ev.stopPropagation(); changeStatus(e.id,'draft'); };
     left.appendChild(b);
-  } else if(e.genre && e.genre!=='川柳'){ left.textContent=e.genre; }
+  } else {
+    const bits=[]; if(e.genre && e.genre!=='川柳') bits.push(e.genre);
+    if(isOut(e)) bits.push('選外');   // 選外にした句の目印
+    left.textContent=bits.join(' / ');
+  }
   const right=document.createElement('span'); right.textContent=fmtDate(e.date);
   meta.appendChild(left); meta.appendChild(right); card.appendChild(meta);
   return card;
@@ -837,6 +879,7 @@ function updateSelUI(){
   document.getElementById('selectField').style.display = composerStatus==='posted' ? '' : 'none';
   document.querySelectorAll('#selToggle .pill').forEach(p=>p.classList.toggle('active', p.dataset.sel===composerSel));
   document.getElementById('resultWrap').style.display = composerSel==='yes' ? '' : 'none';
+  document.getElementById('outPill').classList.toggle('active', composerOut);
 }
 // 保存する句に、選考情報を書き込む(未設定なら項目ごと外す。undefined はFirestoreに送れないため)
 function applySel(o){
@@ -844,7 +887,8 @@ function applySel(o){
     o.selection = composerSel;
     const r = composerSel==='yes' ? document.getElementById('resultInput').value.trim() : '';
     if(r) o.selectionResult = r; else delete o.selectionResult;
-  } else { delete o.selection; delete o.selectionResult; }
+    if(composerSel==='yes' && !r && composerOut) o.resultOut = true; else delete o.resultOut;   // 選外の印: 「選あり」で結果が空のときだけ
+  } else { delete o.selection; delete o.selectionResult; delete o.resultOut; }
 }
 function setComposerStatus(s){
   composerStatus=s;
@@ -866,7 +910,7 @@ function openComposer(id, prefill){
     gi.value=g;
     document.getElementById('tagInput').value=(e.tags||[]).join('、');
     document.getElementById('noteInput').value=e.note||'';
-    composerSel=e.selection==='yes'||e.selection==='no' ? e.selection : null;
+    composerSel=e.selection==='yes'||e.selection==='no' ? e.selection : null; composerOut=!!e.resultOut;
     document.getElementById('resultInput').value=e.selectionResult||'';
     setComposerStatus(e.status);
     document.getElementById('deleteBtn').style.display='inline-block';
@@ -876,7 +920,7 @@ function openComposer(id, prefill){
     gi.value='川柳';
     document.getElementById('tagInput').value='';
     document.getElementById('noteInput').value='';
-    composerSel=null;
+    composerSel=null; composerOut=false;
     document.getElementById('resultInput').value='';
     setComposerStatus((prefill && prefill.status) || 'wip');
     document.getElementById('deleteBtn').style.display='none';
@@ -1215,6 +1259,8 @@ document.getElementById('quickInput').addEventListener('keydown',e=>{
   if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); quickAdd(); }
 });
 document.querySelectorAll('#statusToggle .pill').forEach(p=>{ p.onclick=()=>setComposerStatus(p.dataset.status); });
+document.getElementById('outPill').onclick=()=>{ composerOut=!composerOut; if(composerOut) document.getElementById('resultInput').value=''; updateSelUI(); };
+document.getElementById('resultInput').addEventListener('input',e=>{ if(e.target.value.trim() && composerOut){ composerOut=false; updateSelUI(); } });
 document.querySelectorAll('#selToggle .pill').forEach(p=>{ p.onclick=()=>{ composerSel = composerSel===p.dataset.sel ? null : p.dataset.sel; updateSelUI(); }; });
 document.querySelectorAll('.tagsuggest').forEach(s=>{
   s.onclick=()=>{ const i=document.getElementById('tagInput'); const cur=parseTags(i.value); if(!cur.includes(s.dataset.tag)) cur.push(s.dataset.tag); i.value=cur.join('、'); };
