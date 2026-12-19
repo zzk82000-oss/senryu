@@ -131,6 +131,7 @@
   .login p{color:var(--ink-soft);font-size:14px;margin:8px 0 18px;}
   .foot{margin-top:48px;font-size:12px;color:var(--ink-soft);display:flex;gap:18px;flex-wrap:wrap;align-items:center;}
   .foot a{cursor:pointer;text-decoration:underline;}
+  .regtime{font-size:11px;color:var(--ink-soft);margin-top:6px;min-height:15px;}
   .wait-intro{margin-top:18px;}
   .waitform{display:flex;gap:6px;margin-top:10px;align-items:center;}
   .waitform input{flex:1;min-width:0;border:.5px solid var(--paper-edge);background:var(--field);color:var(--ink);border-radius:20px;padding:7px 14px;font-size:15px;font-family:inherit;-webkit-user-select:text;user-select:text;}
@@ -222,6 +223,7 @@
       <div class="field">
         <label for="dateInput">作成日</label>
         <input type="date" id="dateInput">
+        <div class="regtime" id="regTime"></div>
       </div>
     </div>
     <div class="field" id="selectField" style="display:none;">
@@ -875,6 +877,11 @@ const HANAMARU_SVG = (function(){
   for(let k=1;k<=8;k++){ const q=pts[k%8]; d += ' A3.7 3.7 0 0 1 '+q[0]+' '+q[1]; }
   return '<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+' Z"/><path d="M14 14 a1 1 0 0 1 2 0 a2 2 0 0 1 -4 0 a3 3 0 0 1 6 0 a4 4 0 0 1 -8 0"/></svg>';
 })();
+// 登録した時刻(端末の時刻)を、2026/12/19 16:00 の形で
+function fmtRegTime(ts){
+  const d=new Date(ts), p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'/'+p(d.getMonth()+1)+'/'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
 function updateSelUI(){
   document.getElementById('selectField').style.display = composerStatus==='posted' ? '' : 'none';
   document.querySelectorAll('#selToggle .pill').forEach(p=>p.classList.toggle('active', p.dataset.sel===composerSel));
@@ -905,6 +912,7 @@ function openComposer(id, prefill){
     const e=entries.find(x=>x.id===editingId);
     document.getElementById('poemInput').value=e.poem;
     document.getElementById('dateInput').value=e.date||'';
+    document.getElementById('regTime').textContent = e.ts ? '登録: '+fmtRegTime(e.ts) : '登録時刻: 記録なし';   // 登録した瞬間の時刻(ts)。編集しても変わらない
     const g=e.genre||'川柳';
     if(!Array.from(gi.options).some(o=>o.value===g)){ const o=document.createElement('option'); o.value=g; o.textContent=g; gi.appendChild(o); }
     gi.value=g;
@@ -917,6 +925,7 @@ function openComposer(id, prefill){
   } else {
     document.getElementById('poemInput').value=(prefill && prefill.poem) || '';
     document.getElementById('dateInput').value=todayLocal();
+    document.getElementById('regTime').textContent='';   // 新規は、登録したときに記録される
     gi.value='川柳';
     document.getElementById('tagInput').value='';
     document.getElementById('noteInput').value='';
